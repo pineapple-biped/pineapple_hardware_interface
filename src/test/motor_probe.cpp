@@ -57,27 +57,10 @@ const char* motorTypeName(int type)
     return "?";
 }
 
-} // namespace
-
-int main(int argc, char** argv)
+// Measure one USB2CANFD device. Returns true when every motor passed.
+bool probeDevice(const MotorConfig& cfg)
 {
-    if (argc < 2 || argc > 3 || std::string(argv[1]) != "--measure") {
-        std::cout << "Usage: motor_probe --measure [config.yaml]\n"
-                  << "Enables the motors in the config (default ../config/config.yaml), sends\n"
-                  << "zero-torque MIT commands for 10 seconds and measures each motor's reply time.\n"
-                  << "The joints go limp: hang the robot up first.\n"
-                  << "Stop the hardware interface first so only one process owns the USB2CANFD.\n";
-        return argc == 2 && std::string(argv[1]) == "--help" ? 0 : 2;
-    }
-    const std::string config_path = argc == 3 ? argv[2] : "../config/config.yaml";
-    MotorConfig cfg;
-    try {
-        if (!LoadMotorConfig(config_path, cfg)) return 2;
-    } catch (const std::exception& e) {
-        std::cerr << "Config error in " << config_path << ": " << e.what() << '\n';
-        return 2;
-    }
-    std::cout << "[motor] config=" << config_path << " dev_sn=" << cfg.dev_sn
+    std::cout << "[motor] device=" << cfg.name << " dev_sn=" << cfg.dev_sn
               << " motors=" << cfg.can_id_list.size() << '\n';
 
     std::vector<damiao::DmActData> dm_data;
@@ -87,14 +70,13 @@ int main(int argc, char** argv)
                                             .can_id = cfg.can_id_list[i],
                                             .mst_id = cfg.mst_id_list[i]});
     }
-    std::signal(SIGINT, [](int) { running = false; });
 
     std::unique_ptr<damiao::Motor_Control> control;
     try {
         control = std::make_unique<damiao::Motor_Control>(1000000, 5000000, cfg.dev_sn, &dm_data);
     } catch (const std::exception& e) {
         std::cerr << "USB2CANFD setup failed: " << e.what() << '\n';
-        return 1;
+        return false;
     }
     std::vector<std::shared_ptr<damiao::Motor>> motors;
     for (auto can_id : cfg.can_id_list) motors.push_back(control->getMotor(can_id));
@@ -165,5 +147,44 @@ int main(int argc, char** argv)
                 cycle.percentile(0.99), cycle.max());
     if (interrupted) std::printf("interrupted\n");
     std::printf("%s (limit: no lost replies, max rtt < %.1f ms)\n", healthy ? "PASS" : "FAIL", kMaxRttMs);
+    return healthy;
+}
+
+} // namespace
+
+int main(int argc, char** argv)
+{
+    if (argc < 2 || argc > 3 || std::string(argv[1]) != "--measure") {
+        std::cout << "Usage: motor_probe --measure [config.yaml]\n"
+                  << "Enables the motors in the config (default ../config/config.yaml), sends\n"
+                  << "zero-torque MIT commands for 10 seconds and measures each motor's reply time.\n"
+                  << "A config with several devices (e.g. config_v3.yaml) is probed one device at a time.\n"
+                  << "The joints go limp: hang the robot up first.\n"
+                  << "Stop the hardware interface first so only one process owns the USB2CANFD.\n";
+        return argc == 2 && std::string(argv[1]) == "--help" ? 0 : 2;
+    }
+    const std::string config_path = argc == 3 ? argv[2] : "../config/config.yaml";
+    std::vector<MotorConfig> devices;
+    try {
+        if (!LoadMotorConfigs(config_path, devices)) return 2;
+    } catch (const std::exception& e) {
+        std::cerr << "Config error in " << config_path << ": " << e.what() << '\n';
+        return 2;
+    }
+    std::signal(SIGINT, [](int) { running = false; });
+
+    std::vector<bool> results;
+    for (const auto& cfg : devices) {
+        if (!running) break;
+        if (!results.empty()) std::printf("\n");
+        results.push_back(probeDevice(cfg));
+    }
+    bool healthy = running && results.size() == devices.size();
+    if (devices.size() > 1) {
+        std::printf("\nsummary:\n");
+        for (size_t d = 0; d < results.size(); ++d)
+            std::printf("  %-6s %s\n", results[d] ? "PASS" : "FAIL", devices[d].name.c_str());
+    }
+    for (bool ok : results) healthy = healthy && ok;
     return healthy ? 0 : 1;
 }

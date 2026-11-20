@@ -38,9 +38,10 @@ int main(int argc, char **argv)
 {
     std::signal(SIGINT, signalHandler);
 
-    // Each config file describes one platform on its own USB2CANFD device.
-    // Joint index order in LowCmd/LowState follows the argument order
-    // (e.g. wheel biped config first -> joints 0-7, arm config second -> joints 8-13).
+    // Each config file describes one or more USB2CANFD devices (platforms).
+    // Joint index order in LowCmd/LowState follows the argument order, then the
+    // device order inside a file (e.g. config_v3.yaml: left leg -> joints 0-3,
+    // right leg -> joints 4-7; config_arm.yaml second -> joints 8-13).
     std::vector<std::string> config_paths;
     if (argc > 1)
     {
@@ -55,27 +56,34 @@ int main(int argc, char **argv)
     size_t joint_base = 0;
     for (const auto &path : config_paths)
     {
-        MotorConfig motor_config;
-        if (!LoadMotorConfig(path, motor_config))
+        try
         {
+            if (!LoadMotorConfigs(path, platform_configs)) return 1;
+        }
+        catch (const std::exception &e)
+        {
+            std::cerr << "Config error in " << path << ": " << e.what() << std::endl;
             return 1;
         }
-        for (size_t p = 0; p < platform_configs.size(); p++)
+    }
+    for (size_t p = 0; p < platform_configs.size(); p++)
+    {
+        const MotorConfig &motor_config = platform_configs[p];
+        for (size_t q = 0; q < p; q++)
         {
-            if (platform_configs[p].dev_sn == motor_config.dev_sn)
+            if (platform_configs[q].dev_sn == motor_config.dev_sn)
             {
-                std::cerr << "Config error: " << path << " and " << config_paths[p]
+                std::cerr << "Config error: " << motor_config.name << " and " << platform_configs[q].name
                           << " use the same dev_sn " << motor_config.dev_sn
-                          << ". Each config must name its own USB2CANFD device." << std::endl;
+                          << ". Each device must name its own USB2CANFD." << std::endl;
                 return 1;
             }
         }
         size_t n = motor_config.can_id_list.size();
-        std::cout << "Platform " << platform_configs.size() << ": " << path
+        std::cout << "Platform " << p << ": " << motor_config.name
                   << ", joints " << joint_base << "-" << (joint_base + n - 1)
                   << ", dev_sn=" << motor_config.dev_sn << std::endl;
         joint_base += n;
-        platform_configs.push_back(std::move(motor_config));
     }
     std::cout << "Total joints: " << joint_base << std::endl;
     if (joint_base > NUM_MOTOR_IDL_GO)

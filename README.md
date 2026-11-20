@@ -154,10 +154,11 @@ Stop the hardware interface first so only one process owns the IMU.
 ## Motor response check
 
 `motor_probe --measure` measures how long each Damiao motor takes to answer a
-command. It enables the motors in one config, sends each motor a zero-torque MIT
+command. It enables the motors of one device, sends each motor a zero-torque MIT
 command (`kp=0 kd=0 tau=0`) and waits for its feedback frame, one motor after
 another, every 2 ms for 10 seconds. The motors are disabled when it finishes or on
-Ctrl+C.
+Ctrl+C. A config with several devices (V3: one per leg) is measured one device
+at a time, with one table per device and a PASS/FAIL summary at the end.
 
 The joints go limp while it runs, so hang the robot up or support it first. Stop
 the hardware interface too, because only one process can own the USB2CANFD.
@@ -191,7 +192,7 @@ marked `FAIL` and it exits 1.
 
 ## Useage
 
-Each config file describes one platform on its own USB2CANFD device. All motor
+Each config file describes the USB2CANFD device(s) of one platform. All motor
 parameters (device serial number, CAN IDs, motor types, offsets, directions,
 position limits) live in the config, so the same binary runs every robot.
 
@@ -204,8 +205,8 @@ sudo ./scan_canfd_sn
 
 ### 2. Fill each SN into the matching config
 
-Set the `dev_sn` field in `config/config.yaml` (wheel biped) and
-`config/config_arm.yaml` (arm).
+Set the `dev_sn` field in `config/config.yaml` (wheel biped),
+`config/config_v3.yaml` (one per leg, see below) and `config/config_arm.yaml` (arm).
 
 ### 3. Run the hardware interface
 
@@ -227,26 +228,42 @@ sudo ./pineapple_hardware_interface ../config/config.yaml ../config/config_arm.y
 # joints 0-7 = wheel biped, joints 8-13 = arm
 ```
 
-### V3 with one USB2CANFD per leg
+### V3: one USB2CANFD per leg
 
-V3 can also run each leg (hip, thigh, calf, wheel) on its own USB2CANFD, with a
-third device for the arm. The leg configs are `config/config_v3_left_leg.yaml`
-and `config/config_v3_right_leg.yaml`. They use the same CAN IDs, offsets,
-directions and limits as `config_v3.yaml`, so the motors need no reflashing.
+V3 runs each leg (hip, thigh, calf, wheel) on its own USB2CANFD, with a third
+device for the arm. Both legs live in `config/config_v3.yaml` as two entries
+under `devices:`, each with its own `dev_sn`:
 
-1. Run `sudo ./scan_canfd_sn` and set `dev_sn` in both leg configs and in
-   `config_arm.yaml`. Each config must name a different device; the interface
-   exits if two configs share a `dev_sn`.
-2. Check each device on its own:
+```yaml
+set_zero: false   # file-wide; a device may override it
+have_imu: true
+devices:
+  - name: left_leg    # joints 0-3
+    dev_sn: "..."
+    can_id: [0x05, 0x06, 0x07, 0x08]
+    ...
+  - name: right_leg   # joints 4-7
+    dev_sn: "..."
+    can_id: [0x01, 0x02, 0x03, 0x04]
+    ...
+```
+
+The joint order follows the `devices` list, so it matches the earlier
+single-device V3 layout and existing policies still work. CAN IDs only need to
+be unique within one device. Configs without `devices:` (`config.yaml`,
+`config_arm.yaml`) still describe one device at the top level.
+
+1. Run `sudo ./scan_canfd_sn` and set `dev_sn` for `left_leg` and `right_leg`
+   in `config_v3.yaml`, and in `config_arm.yaml`. Each device must name a
+   different USB2CANFD; the interface exits if two share a `dev_sn`.
+2. Check the devices. `motor_probe` measures each device in the file in turn
+   and prints a summary:
     ```
-    sudo ./motor_probe --measure ../config/config_v3_left_leg.yaml
-    sudo ./motor_probe --measure ../config/config_v3_right_leg.yaml
+    sudo ./motor_probe --measure ../config/config_v3.yaml
     sudo ./motor_probe --measure ../config/config_arm.yaml
     ```
-3. Run the whole body. Keep this argument order: it gives the same joint order
-   as `config_v3.yaml` (left leg, then right leg), so existing policies still
-   work. `domain_id` and `interface` come from the first config (the left leg).
+3. Run the whole body:
     ```
-    sudo ./pineapple_hardware_interface ../config/config_v3_left_leg.yaml ../config/config_v3_right_leg.yaml ../config/config_arm.yaml
+    sudo ./pineapple_hardware_interface ../config/config_v3.yaml ../config/config_arm.yaml
     # joints 0-3 = left leg, joints 4-7 = right leg, joints 8-13 = arm
     ```
