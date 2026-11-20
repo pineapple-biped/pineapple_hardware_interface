@@ -1,0 +1,22 @@
+# Pineapple v3 left leg (own USB2CANFD device)
+# Whole body: pass this config first so its joints are 0-3, e.g.
+#   ./pineapple_hardware_interface ../config/config_v3_left_leg.yaml ../config/config_v3_right_leg.yaml ../config/config_arm.yaml
+domain_id: 1  # Domain id (DDS settings are taken from the first config on the command line)
+interface: "eth0" # Interface
+
+dev_sn: ""  # USB2CANFD serial number; run ./scan_canfd_sn to list connected devices
+set_zero: false # Zero the motors on startup
+
+have_imu: true  # the MTi is opened once even if several configs set this
+
+# Order: L_hip L_thigh L_calf L_wheel
+can_id: [0x05, 0x06, 0x07, 0x08]
+mst_id: [0x15, 0x16, 0x17, 0x18]
+motor_type: [DM4340, DM4340, DM6248, DM6006]
+motor_offset: [1.0472, 1.7453, 3.229, 0]
+direction: [-1.0, -1.0, 1.0, 1.0]
+pos_limit:
+  - [-1.0472, 0.6108]
+  - [0, 1.7453]
+  - [-3.229, 0]
+  - [-.inf, .inf]

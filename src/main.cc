@@ -60,6 +60,16 @@ int main(int argc, char **argv)
         {
             return 1;
         }
+        for (size_t p = 0; p < platform_configs.size(); p++)
+        {
+            if (platform_configs[p].dev_sn == motor_config.dev_sn)
+            {
+                std::cerr << "Config error: " << path << " and " << config_paths[p]
+                          << " use the same dev_sn " << motor_config.dev_sn
+                          << ". Each config must name its own USB2CANFD device." << std::endl;
+                return 1;
+            }
+        }
         size_t n = motor_config.can_id_list.size();
         std::cout << "Platform " << platform_configs.size() << ": " << path
                   << ", joints " << joint_base << "-" << (joint_base + n - 1)
@@ -68,6 +78,12 @@ int main(int argc, char **argv)
         platform_configs.push_back(std::move(motor_config));
     }
     std::cout << "Total joints: " << joint_base << std::endl;
+    if (joint_base > NUM_MOTOR_IDL_GO)
+    {
+        std::cerr << "Config error: " << joint_base << " joints in total, but LowCmd/LowState hold at most "
+                  << NUM_MOTOR_IDL_GO << std::endl;
+        return 1;
+    }
 
     // DDS domain settings come from the first config
     YAML::Node yaml_node = YAML::LoadFile(config_paths[0]);

@@ -226,3 +226,27 @@ wheel first is the convention:
 sudo ./pineapple_hardware_interface ../config/config.yaml ../config/config_arm.yaml
 # joints 0-7 = wheel biped, joints 8-13 = arm
 ```
+
+### V3 with one USB2CANFD per leg
+
+V3 can also run each leg (hip, thigh, calf, wheel) on its own USB2CANFD, with a
+third device for the arm. The leg configs are `config/config_v3_left_leg.yaml`
+and `config/config_v3_right_leg.yaml`. They use the same CAN IDs, offsets,
+directions and limits as `config_v3.yaml`, so the motors need no reflashing.
+
+1. Run `sudo ./scan_canfd_sn` and set `dev_sn` in both leg configs and in
+   `config_arm.yaml`. Each config must name a different device; the interface
+   exits if two configs share a `dev_sn`.
+2. Check each device on its own:
+    ```
+    sudo ./motor_probe --measure ../config/config_v3_left_leg.yaml
+    sudo ./motor_probe --measure ../config/config_v3_right_leg.yaml
+    sudo ./motor_probe --measure ../config/config_arm.yaml
+    ```
+3. Run the whole body. Keep this argument order: it gives the same joint order
+   as `config_v3.yaml` (left leg, then right leg), so existing policies still
+   work. `domain_id` and `interface` come from the first config (the left leg).
+    ```
+    sudo ./pineapple_hardware_interface ../config/config_v3_left_leg.yaml ../config/config_v3_right_leg.yaml ../config/config_arm.yaml
+    # joints 0-3 = left leg, joints 4-7 = right leg, joints 8-13 = arm
+    ```

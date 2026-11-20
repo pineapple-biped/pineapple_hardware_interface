@@ -97,6 +97,21 @@ inline bool LoadMotorConfig(const std::string &config_path, MotorConfig &motor_c
                   << "motor_offset, direction and pos_limit must all have the same length" << std::endl;
         return false;
     }
+    // CAN IDs only need to be unique on one bus (one USB2CANFD), so the check
+    // is per config: two legs on separate devices may reuse the same IDs.
+    for (size_t i = 0; i < num_motor; i++)
+    {
+        for (size_t j = i + 1; j < num_motor; j++)
+        {
+            if (motor_config.can_id_list[i] == motor_config.can_id_list[j])
+            {
+                std::cerr << "Config error in " << config_path << ": can_id 0x" << std::hex
+                          << motor_config.can_id_list[i] << std::dec << " is used twice on one bus"
+                          << std::endl;
+                return false;
+            }
+        }
+    }
     return true;
 }
 
