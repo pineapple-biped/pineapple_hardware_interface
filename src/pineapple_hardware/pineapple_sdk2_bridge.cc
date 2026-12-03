@@ -1,7 +1,55 @@
 #include "pineapple_sdk2_bridge.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <stdexcept>
+
+namespace {
+
+// IMU output rates: PINEAPPLE_IMU_PROFILE if set, else the imu_profile of the
+// configs that enable the IMU (they must agree), else baseline. Throws on a
+// conflict or an unknown name, before any motor is enabled.
+ImuOutputProfile ResolveImuProfile(const vector<MotorConfig> &platform_configs)
+{
+    std::string name;
+    std::string source = "default";
+    for (const auto &cfg : platform_configs)
+    {
+        if (!cfg.have_imu || cfg.imu_profile.empty()) continue;
+        if (!name.empty() && cfg.imu_profile != name)
+        {
+            throw std::runtime_error("Config error: " + source + " sets imu_profile " + name + " but " +
+                                     cfg.name + " sets " + cfg.imu_profile);
+        }
+        if (name.empty())
+        {
+            name = cfg.imu_profile;
+            source = cfg.name;
+        }
+    }
+    const char *env = std::getenv("PINEAPPLE_IMU_PROFILE");
+    if (env != nullptr && *env != '\0')
+    {
+        name = env;
+        source = "PINEAPPLE_IMU_PROFILE";
+    }
+    if (name.empty()) name = "baseline";
+
+    ImuOutputProfile profile;
+    try
+    {
+        profile = imuOutputProfile(name);
+    }
+    catch (const std::invalid_argument &e)
+    {
+        throw std::runtime_error("Config error (" + source + "): " + e.what());
+    }
+    std::cout << "[imu] profile=" << name << " q/gyro/accel_hz=" << profile.hz[0] << "/" << profile.hz[1]
+              << "/" << profile.hz[2] << " (from " << source << ")" << std::endl;
+    return profile;
+}
+
+} // namespace
 
 PineappleSdk2Bridge::PineappleSdk2Bridge(const vector<MotorConfig> &platform_configs)
 {
@@ -12,7 +60,7 @@ PineappleSdk2Bridge::PineappleSdk2Bridge(const vector<MotorConfig> &platform_con
     // orientation gets published.
     have_imu_ = std::any_of(platform_configs.begin(), platform_configs.end(),
                             [](const MotorConfig &cfg) { return cfg.have_imu; });
-    if (have_imu_ && !InitXsensIMU()) {
+    if (have_imu_ && !InitXsensIMU(ResolveImuProfile(platform_configs))) {
         CloseXsensIMU();
         throw std::runtime_error("IMU startup check failed; motors were not enabled");
     }
@@ -200,15 +248,8 @@ void PineappleSdk2Bridge::PublishLowStateGo()
 
 }
 
-bool PineappleSdk2Bridge::InitXsensIMU()
+bool PineappleSdk2Bridge::InitXsensIMU(const ImuOutputProfile &profile)
 {
-    ImuOutputProfile profile;
-    try {
-        profile = imuOutputProfileFromEnvironment();
-    } catch (const std::exception &e) {
-        std::cerr << e.what() << std::endl;
-        return false;
-    }
     xsens_control = XsControl::construct();
     XsPortInfoArray xsens_portInfoArray = XsScanner::scanPorts();
     for (auto const &portInfo : xsens_portInfoArray)

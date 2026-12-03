@@ -18,7 +18,7 @@ inline ImuOutputProfile imuOutputProfile(const std::string& name)
     if (name == "fast500") return {{100, 500, 500}, {20, 5, 5}, 2000000};
     if (name == "fast250") return {{100, 250, 250}, {20, 5, 5}, 2000000};
     throw std::invalid_argument(
-        "PINEAPPLE_IMU_PROFILE must be baseline, fast, fast500 or fast250");
+        "unknown IMU profile \"" + name + "\"; use baseline, fast, fast500 or fast250");
 }
 
 inline ImuOutputProfile imuOutputProfileFromEnvironment()

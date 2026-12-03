@@ -5,6 +5,10 @@ interface: "eth0" # Interface
 set_zero: false # Zero the motors on startup (a device may override it)
 
 have_imu: true
+# IMU output rates: quaternion 100 Hz, gyro/accel 1000 Hz (DDS still publishes at 500 Hz,
+# always with the newest sample). Needs 2000000 baud and the 1 ms FTDI latency timer.
+# PINEAPPLE_IMU_PROFILE overrides it. See src/imu/output_profile.hpp.
+imu_profile: fast
 
 # One entry per USB2CANFD device. Joint order follows this list:
 # left_leg -> joints 0-3, right_leg -> joints 4-7.

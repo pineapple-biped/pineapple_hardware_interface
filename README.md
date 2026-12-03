@@ -151,6 +151,39 @@ the IMU (see the latency section above) and start it again.
 `imu_probe --measure` runs the same check ten times without touching the motors.
 Stop the hardware interface first so only one process owns the IMU.
 
+### IMU output rates (`imu_profile`)
+
+The config's `imu_profile` sets how often the MTi sends each output:
+
+| Profile | quaternion | gyro | accel | min baud | max gap (q/gyro/accel) |
+|---|---|---|---|---|---|
+| `baseline` (default) | 100 Hz | 100 Hz | 100 Hz | 115200 | 20/20/20 ms |
+| `fast` (V3) | 100 Hz | 1000 Hz | 1000 Hz | 2000000 | 20/5/5 ms |
+| `fast500` | 100 Hz | 500 Hz | 500 Hz | 2000000 | 20/5/5 ms |
+| `fast250` | 100 Hz | 250 Hz | 250 Hz | 2000000 | 20/5/5 ms |
+
+The orientation filter only runs at 100 Hz, so the quaternion stays at 100 Hz.
+DDS still publishes `rt/lowstate` at 500 Hz with the newest IMU sample, so with
+`fast` the gyro and accel in each message are at most about 1 ms old and the
+quaternion holds its latest 100 Hz value.
+
+`config_v3.yaml` uses `fast`. It needs the 1 ms latency timer from the section
+above: with the default 16 ms the gyro gaps exceed 5 ms and the startup check
+fails. The interface prints the chosen profile at startup:
+
+```
+[imu] profile=fast q/gyro/accel_hz=100/1000/1000 (from ../config/config_v3.yaml [left_leg])
+```
+
+The `PINEAPPLE_IMU_PROFILE` environment variable overrides the config. `sudo`
+drops exported variables, so put it on the same command. `imu_probe` reads only
+the variable:
+
+```sh
+sudo PINEAPPLE_IMU_PROFILE=fast ./build/imu_probe --measure
+# expect q/gyro/accel_hz=100/1000/1000 and PASS
+```
+
 ## Motor response check
 
 `motor_probe --measure` measures how long each Damiao motor takes to answer a

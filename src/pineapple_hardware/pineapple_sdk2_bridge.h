@@ -39,7 +39,7 @@ public:
     void AddMotorOffset();
 
     // IMU related
-    bool InitXsensIMU();
+    bool InitXsensIMU(const ImuOutputProfile &profile);
     void CloseXsensIMU();
 
     ChannelSubscriberPtr<unitree_go::msg::dds_::LowCmd_> low_cmd_go_suber_;

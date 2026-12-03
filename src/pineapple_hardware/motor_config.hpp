@@ -21,6 +21,7 @@ struct MotorConfig {
     std::string dev_sn;  // USB2CANFD serial number, from scan_canfd_sn
     bool set_zero = false;
     bool have_imu = false;  // bring up the Xsens MTi and publish its orientation
+    std::string imu_profile;  // IMU output rates (see src/imu/output_profile.hpp); empty = baseline
     std::vector<uint16_t> can_id_list;
     std::vector<uint16_t> mst_id_list;
     std::vector<int> motor_type;
@@ -75,6 +76,8 @@ inline bool ParseMotorDevice(const YAML::Node &device, const YAML::Node &file, c
     // still come up.
     motor_config.set_zero = DeviceOrFileValue(device, file, "set_zero", false);
     motor_config.have_imu = DeviceOrFileValue(device, file, "have_imu", false);
+    // Checked by the bridge, so tools without the Xsens libs can still load configs.
+    motor_config.imu_profile = DeviceOrFileValue(device, file, "imu_profile", std::string());
     for (const char *key : {"can_id", "mst_id", "motor_type", "motor_offset", "direction", "pos_limit"})
     {
         if (!device[key])
