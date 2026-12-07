@@ -95,3 +95,6 @@ target_link_libraries(imu_probe ${XSENS_OBJ_LIBS} pthread)
 
 add_executable(motor_probe src/test/motor_probe.cpp)
 target_link_libraries(motor_probe motor yaml-cpp pthread)
+
+add_executable(motor_step_probe src/test/motor_step_probe.cpp)
+target_link_libraries(motor_step_probe motor yaml-cpp pthread)

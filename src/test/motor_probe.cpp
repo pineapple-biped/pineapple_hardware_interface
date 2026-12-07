@@ -1,4 +1,4 @@
-#include "../pineapple_hardware/motor_config.hpp"
+#include "probe_util.hpp"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -13,7 +13,10 @@
 
 namespace {
 
-using Clock = std::chrono::steady_clock;
+using probe::Clock;
+using probe::Stats;
+using probe::motorTypeName;
+using probe::toMs;
 
 // The hardware interface runs its lowstate loop every 2 ms, so a reply must
 // arrive within one period.
@@ -25,37 +28,6 @@ constexpr auto kLossSettle = std::chrono::milliseconds(5);
 constexpr int kMeasureSeconds = 10;
 
 std::atomic<bool> running(true);
-
-double toMs(Clock::duration d) { return std::chrono::duration<double, std::milli>(d).count(); }
-
-struct Stats {
-    std::vector<double> samples;
-    size_t lost = 0;
-
-    double min() const { return samples.empty() ? NAN : *std::min_element(samples.begin(), samples.end()); }
-    double max() const { return samples.empty() ? NAN : *std::max_element(samples.begin(), samples.end()); }
-    double mean() const
-    {
-        return samples.empty() ? NAN
-                               : std::accumulate(samples.begin(), samples.end(), 0.0) / samples.size();
-    }
-    // Nearest-rank percentile, p in (0, 1].
-    double percentile(double p) const
-    {
-        if (samples.empty()) return NAN;
-        std::vector<double> sorted = samples;
-        std::sort(sorted.begin(), sorted.end());
-        size_t rank = static_cast<size_t>(std::ceil(p * sorted.size()));
-        return sorted[std::max<size_t>(rank, 1) - 1];
-    }
-};
-
-const char* motorTypeName(int type)
-{
-    for (const auto& entry : kMotorTypeByName)
-        if (entry.second == type) return entry.first.c_str();
-    return "?";
-}
 
 // Measure one USB2CANFD device. Returns true when every motor passed.
 bool probeDevice(const MotorConfig& cfg)

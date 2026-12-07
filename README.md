@@ -222,6 +222,63 @@ The probe reports `PASS` and exits 0 when no reply is lost and every motor's max
 rtt is under 2 ms, the interface's loop period. Otherwise the failing motors are
 marked `FAIL` and it exits 1.
 
+## Motor step response
+
+`motor_probe` only times the communication: its zero-torque commands never make a
+motor move. `motor_step_probe` measures how long a motor takes to act on a
+command. It sends a small MIT position step to one joint at a time and times the
+feedback from the first step command. It talks to the USB2CANFD directly, without
+DDS or the hardware interface.
+
+For each joint it:
+1. Reads every motor's position and holds all motors on that USB2CANFD there with
+   `--kp`/`--kd` for 0.5 s. This also measures the feedback noise.
+2. Steps the joint by `--step` toward the side with more room before its
+   `pos_limit`. A joint with less than 1.5 steps of room on both sides is skipped.
+3. Records 0.6 s of feedback, steps back, and repeats `--trials` times (out and
+   back), so the joint ends where it started.
+
+**The tested joint moves**, so hang the robot up first. Stop the hardware
+interface too. The probe counts down 3 s before it enables anything (Ctrl+C
+cancels). It stops and disables the motors on Ctrl+C, on a motor error code, or
+when the joint moves more than 3 steps from where it started.
+
+```sh
+cd ~/pineapple_hardware_interface/build
+sudo ./motor_step_probe --joint 0 ../config/config_v3.yaml            # one joint
+sudo ./motor_step_probe --csv step.csv ../config/config_v3.yaml       # every joint, raw frames to CSV
+sudo ./motor_step_probe --kp 40 --kd 1.5 --joint 2 ../config/config_v3.yaml
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--joint N` | all | joint index in the config (`config_v3.yaml`: 0-3 left leg, 4-7 right leg) |
+| `--step RAD` | 0.1 | step size, at most 0.5 |
+| `--kp`, `--kd` | 20, 1.0 | MIT gains for the step and for holding the other motors |
+| `--trials N` | 6 | steps per joint, alternating out and back |
+| `--period-ms MS` | 1 | command period; a motor replies once per command, so this is the time resolution (the interface uses 2) |
+| `--csv FILE` | | every frame: `joint,can_id,trial,t_ms,q_cmd,q,dq,tau` (motor coordinates) |
+
+All times are in ms from the first step command:
+
+| Column | Meaning |
+|---|---|
+| `reply` | first feedback frame (communication, about `motor_probe`'s rtt) |
+| `torque` | `tau` starts changing toward the step (above 4× noise and 10% of kp × step): the motor starts pushing |
+| `move` | `q` starts moving toward the step (above 4× noise, 2% of the step and 2 encoder counts) |
+| `t50`, `t90` | `q` reaches 50% and 90% of the step |
+| `over%` | overshoot beyond the step |
+| `err_mrad` | distance to the target at the end of the 0.6 s window (gravity load shows here) |
+
+Each joint gets a table with one row per trial, then min, median and max. A
+summary with the medians of every joint is printed at the end. Expect
+`reply ≤ torque ≤ move < t50 < t90`. `move` and the rise times depend on kp/kd
+and on the load, so test with the gains your policy uses. A `-` means the value
+was not reached in that window (for example 90% with a low kp against gravity).
+
+There is no pass limit. It exits 1 if a reply from the tested motor is lost or a
+run is stopped, otherwise 0.
+
 
 ## Useage
 
