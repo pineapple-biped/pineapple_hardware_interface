@@ -36,7 +36,7 @@ Pineapple V3:
     ```
 3. Set up motor lib
     ```
-    sudo apt install libusb-1.0-0
+    sudo apt install libusb-1.0-0-dev
     sudo nano /etc/udev/rules.d/99-usb.rules
     ```
     add following line
