@@ -113,6 +113,8 @@ public:
     uint64_t packets() const { std::lock_guard<std::mutex> lock(mutex_); return packets_; }
     uint64_t missing() const { std::lock_guard<std::mutex> lock(mutex_); return missing_; }
     uint64_t noTime() const { std::lock_guard<std::mutex> lock(mutex_); return no_time_; }
+    uint64_t backward() const { std::lock_guard<std::mutex> lock(mutex_); return backward_; }
+    double maxBackwardMs() const { std::lock_guard<std::mutex> lock(mutex_); return max_backward_ * 0.1; }
 
 protected:
     void onLiveDataAvailable(XsDevice*, const XsDataPacket* packet) override
@@ -131,7 +133,17 @@ protected:
         Record r;
         if (packet->containsSampleTimeFine()) {
             const uint32_t ticks = packet->sampleTimeFine();  // 10 kHz, wraps after ~5 days
-            if (have_ticks_) device_ticks_ += static_cast<uint32_t>(ticks - previous_ticks_);
+            if (have_ticks_) {
+                // Signed step: packets can arrive with a slightly earlier time than the
+                // one before (e.g. orientation vs high-rate packets); as an unsigned
+                // difference that would be a jump of ~5 days. Also handles the wrap.
+                const int32_t step = static_cast<int32_t>(ticks - previous_ticks_);
+                device_ticks_ += step;
+                if (step < 0) {
+                    ++backward_;
+                    max_backward_ = std::max<int64_t>(max_backward_, -static_cast<int64_t>(step));
+                }
+            }
             previous_ticks_ = ticks;
             have_ticks_ = true;
             r.t = device_ticks_ * 1e-4;
@@ -162,7 +174,9 @@ private:
     uint64_t packets_ = 0, missing_ = 0, no_time_ = 0;
     uint16_t previous_counter_ = 0;
     uint32_t previous_ticks_ = 0;
-    uint64_t device_ticks_ = 0;
+    int64_t device_ticks_ = 0;
+    uint64_t backward_ = 0;
+    int64_t max_backward_ = 0;
     bool have_counter_ = false, have_ticks_ = false;
 };
 
@@ -202,7 +216,7 @@ void printRow(const char* label, const double (&v)[3], const char* fmt = "%12.4f
 }
 
 // Mean, std, peak-to-peak and ADEV(1 s) of three axes, printed in display units.
-void printSensor(const char* title, const Axis (&axes)[3], double unit, const char* unit_name,
+void printSensor(const char* title, const Axis (&axes)[3], double fs, double unit, const char* unit_name,
                  double density_unit, const char* density_name)
 {
     double mean[3], sd[3], p2p[3], density[3];
@@ -211,8 +225,7 @@ void printSensor(const char* title, const Axis (&axes)[3], double unit, const ch
         mean[i] = s.mean * unit;
         sd[i] = s.stddev * unit;
         p2p[i] = (s.max - s.min) * unit;
-        const double fs = rateHz(axes[i]);
-        const size_t m = std::isnan(fs) ? 0 : static_cast<size_t>(std::lround(fs));
+        const size_t m = static_cast<size_t>(std::lround(fs));
         density[i] = allanDeviation(axes[i].v, m) * density_unit;
     }
     const std::string heading = std::string(title) + " (" + unit_name + ")";
@@ -224,10 +237,10 @@ void printSensor(const char* title, const Axis (&axes)[3], double unit, const ch
     printRow(label.c_str(), density);
 }
 
-void printAllanTable(const Axis (&gyro)[3], const Axis (&accel)[3], double seconds)
+// tau is set from the gyro rate; accel uses the same tau at its own rate.
+void printAllanTable(const Axis (&gyro)[3], const Axis (&accel)[3], double fs, double accel_fs,
+                     double seconds)
 {
-    const double fs = rateHz(gyro[0]);
-    if (std::isnan(fs)) return;
     std::printf("\nAllan deviation (gyro mrad/s, accel mm/s^2)\n");
     std::printf("  %10s%10s%10s%10s%10s%10s%10s\n", "tau_s", "gx", "gy", "gz", "ax", "ay", "az");
     size_t last_m = 0;
@@ -237,7 +250,8 @@ void printAllanTable(const Axis (&gyro)[3], const Axis (&accel)[3], double secon
         last_m = m;
         std::printf("  %10.3f", m / fs);
         for (const auto& a : gyro) std::printf("%10.4f", allanDeviation(a.v, m) * 1e3);
-        for (const auto& a : accel) std::printf("%10.4f", allanDeviation(a.v, m) * 1e3);
+        const size_t ma = std::max<size_t>(1, static_cast<size_t>(std::lround(m / fs * accel_fs)));
+        for (const auto& a : accel) std::printf("%10.4f", allanDeviation(a.v, ma) * 1e3);
         std::printf("\n");
     }
 }
@@ -264,8 +278,19 @@ bool writeCsv(const std::string& path, const std::vector<Record>& records)
     return static_cast<bool>(out);
 }
 
+// Rate used for Allan deviation: the device-clock rate, or the profile rate if
+// the device clock disagrees by more than 10% (then the device time is suspect).
+double samplingRate(const char* name, const Axis& a, int profile_hz)
+{
+    const double measured = rateHz(a);
+    if (std::fabs(measured / profile_hz - 1) <= 0.1) return measured;
+    std::printf("warning: %s rate from the device clock is %.3g Hz, profile says %d Hz; using %d Hz\n",
+                name, measured, profile_hz, profile_hz);
+    return profile_hz;
+}
+
 // Prints the report. Returns false if the robot moved or data is missing.
-bool analyze(const std::vector<Record>& records, double seconds)
+bool analyze(const std::vector<Record>& records, double seconds, const std::array<int, 3>& profile_hz)
 {
     Axis gyro[3], accel[3], rpy[3];
     for (int i = 0; i < 3; ++i) {
@@ -283,8 +308,10 @@ bool analyze(const std::vector<Record>& records, double seconds)
         return false;
     }
 
-    printSensor("gyro", gyro, 1e3, "mrad/s", kRadToDeg, "(deg/s/rtHz)");
-    printSensor("accel", accel, 1.0, "m/s^2", 1e6 / kGravity, "(ug/rtHz)");
+    const double gyro_fs = samplingRate("gyro", gyro[0], profile_hz[1]);
+    const double accel_fs = samplingRate("accel", accel[0], profile_hz[2]);
+    printSensor("gyro", gyro, gyro_fs, 1e3, "mrad/s", kRadToDeg, "(deg/s/rtHz)");
+    printSensor("accel", accel, accel_fs, 1.0, "m/s^2", 1e6 / kGravity, "(ug/rtHz)");
     double norm_sum = 0;
     size_t norm_n = 0;
     for (const auto& r : records) {
@@ -308,7 +335,7 @@ bool analyze(const std::vector<Record>& records, double seconds)
     printRow("peak-to-peak", p2p);
     printRow("drift (deg/min, fit)", drift);
 
-    printAllanTable(gyro, accel, seconds);
+    printAllanTable(gyro, accel, gyro_fs, accel_fs, seconds);
 
     // Still check, on raw values: gyro magnitude and roll/pitch range.
     double max_gyro = 0;
@@ -400,7 +427,11 @@ int main(int argc, char** argv)
         } else {
             if (recorder.missing() > 0)
                 std::cout << "warning: packets were lost; Allan deviation assumes evenly spaced samples\n";
-            const bool ok = analyze(records, elapsed);
+            if (recorder.backward() > 0)
+                std::printf("note: device time stepped back %llu times (max %.1f ms); packets are kept in "
+                            "arrival order\n",
+                            static_cast<unsigned long long>(recorder.backward()), recorder.maxBackwardMs());
+            const bool ok = analyze(records, elapsed, profile.hz);
             if (!o.csv.empty()) {
                 if (writeCsv(o.csv, records)) std::cout << "wrote " << o.csv << '\n';
                 else std::cerr << "Could not write " << o.csv << '\n';
