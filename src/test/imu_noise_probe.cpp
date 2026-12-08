@@ -30,7 +30,7 @@ constexpr double kSettleSeconds = 2.0;      // let the filter settle before reco
 constexpr double kMinSeconds = 10;
 constexpr double kMaxSeconds = 600;
 constexpr double kStillGyroLimit = 0.1;     // rad/s; any sample above means the robot moved
-constexpr double kStillTiltLimitDeg = 0.5;  // roll/pitch peak-to-peak limit
+constexpr double kStillTiltLimitDeg = 0.5;  // gravity direction (1 s accel means) may not turn more
 constexpr double kGravity = 9.80665;
 constexpr double kRadToDeg = 180.0 / M_PI;
 
@@ -278,6 +278,31 @@ bool writeCsv(const std::string& path, const std::vector<Record>& records)
     return static_cast<bool>(out);
 }
 
+// Largest angle between the accel means of any two 1 s blocks, i.e. how far
+// the gravity direction turned. Noise averages out, a real tilt does not.
+double maxGravityTurnDeg(const Axis (&accel)[3], double fs)
+{
+    const size_t n = std::min({accel[0].v.size(), accel[1].v.size(), accel[2].v.size()});
+    const size_t block = std::max<size_t>(1, static_cast<size_t>(std::lround(fs)));
+    if (n < block) return NAN;
+    std::vector<std::array<double, 3>> dirs;  // unit vectors
+    for (size_t start = 0; start + block <= n; start += block) {
+        std::array<double, 3> b = {0, 0, 0};
+        for (int i = 0; i < 3; ++i)
+            for (size_t k = start; k < start + block; ++k) b[i] += accel[i].v[k];
+        const double norm = std::sqrt(b[0] * b[0] + b[1] * b[1] + b[2] * b[2]);
+        for (double& x : b) x /= norm;
+        dirs.push_back(b);
+    }
+    double worst = 0;
+    for (size_t i = 0; i < dirs.size(); ++i)
+        for (size_t j = i + 1; j < dirs.size(); ++j) {
+            const double c = dirs[i][0] * dirs[j][0] + dirs[i][1] * dirs[j][1] + dirs[i][2] * dirs[j][2];
+            worst = std::max(worst, std::acos(std::min(1.0, c)) * kRadToDeg);
+        }
+    return worst;
+}
+
 // Rate used for Allan deviation: the device-clock rate, or the profile rate if
 // the device clock disagrees by more than 10% (then the device time is suspect).
 double samplingRate(const char* name, const Axis& a, int profile_hz)
@@ -337,19 +362,26 @@ bool analyze(const std::vector<Record>& records, double seconds, const std::arra
 
     printAllanTable(gyro, accel, gyro_fs, accel_fs, seconds);
 
-    // Still check, on raw values: gyro magnitude and roll/pitch range.
+    // Still check, on raw sensor values: gyro magnitude, and how far the gravity
+    // direction (accel averaged over 1 s blocks) turns. Not the fused roll/pitch:
+    // the filter output can drift while the body does not move.
     double max_gyro = 0;
     for (const auto& r : records) {
         if (std::isnan(r.gyro[0])) continue;
         max_gyro = std::max(max_gyro,
                             std::sqrt(r.gyro[0] * r.gyro[0] + r.gyro[1] * r.gyro[1] + r.gyro[2] * r.gyro[2]));
     }
-    const bool still = max_gyro <= kStillGyroLimit && p2p[0] <= kStillTiltLimitDeg &&
-                       p2p[1] <= kStillTiltLimitDeg;
-    std::printf("\nstill check: max |gyro| %.4f rad/s (limit %.2f), roll/pitch peak-to-peak %.3f/%.3f deg "
+    const double max_tilt = maxGravityTurnDeg(accel, accel_fs);
+    const bool still = max_gyro <= kStillGyroLimit && max_tilt <= kStillTiltLimitDeg;
+    std::printf("\nstill check: max |gyro| %.4f rad/s (limit %.2f), gravity direction turned %.3f deg "
                 "(limit %.1f) -> %s\n",
-                max_gyro, kStillGyroLimit, p2p[0], p2p[1], kStillTiltLimitDeg,
+                max_gyro, kStillGyroLimit, max_tilt, kStillTiltLimitDeg,
                 still ? "still" : "MOVED, the numbers above include motion and are not noise");
+    const double filter_tilt = std::max(p2p[0], p2p[1]);
+    if (still && filter_tilt > max_tilt + 0.2)
+        std::printf("note: roll/pitch from the IMU filter moved %.3f deg while gravity turned %.3f deg; "
+                    "that is filter drift, not motion\n",
+                    filter_tilt, max_tilt);
     return still;
 }
 
